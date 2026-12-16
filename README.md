@@ -1,5 +1,7 @@
 # Rotate Canvas
 
+![Rotate Canvas demo](demo.gif)
+
 A Blender extension that rotates the view of the image in the Image Editor while you paint,
 like turning a sheet of paper. The image pixels are never rotated or copied. Only the display is
 rotated, and your strokes are mapped back so they land under the cursor.

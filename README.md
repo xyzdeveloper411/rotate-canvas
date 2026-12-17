@@ -1,13 +1,14 @@
-# Rotate Canvas
+# Rotate Canvas 
 
-![Rotate Canvas demo](demo.gif)
+
+<img src="rotate_canvas_icon_256.png" width="96" align="right" alt="Rotate Canvas icon">
 
 A Blender extension that rotates the view of the image in the Image Editor while you paint,
 like turning a sheet of paper. The image pixels are never rotated or copied. Only the display is
 rotated, and your strokes are mapped back so they land under the cursor.
 
 Developed and tested on Blender 5.3.1 (Linux and Windows). Free and open source (GPL-3.0-or-later).
-
+![Rotate Canvas demo](demo.gif)
 ## Install
 1. Download `rotate_canvas-0.3.0.zip` from the **Releases** page.
 2. In Blender: Edit > Preferences > Get Extensions, open the arrow at the top right, and choose

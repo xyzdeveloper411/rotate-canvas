@@ -95,8 +95,11 @@ def last_error():
 
 
 def log(message):
-    """Append a line to the text block 'rotate_canvas_log' (keeps the last 300 lines)."""
+    """Append a line to the text block 'rotate_canvas_log' (keeps the last 300 lines).
+    Only when the 'Debug info' checkbox in the Rotate panel is on."""
     try:
+        if not bpy.context.window_manager.rotate_canvas.debug:
+            return
         tb = bpy.data.texts.get("rotate_canvas_log") or bpy.data.texts.new("rotate_canvas_log")
         lines = tb.as_string().splitlines()[-300:]
         lines.append(message)

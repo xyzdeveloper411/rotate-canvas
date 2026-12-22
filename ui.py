@@ -51,15 +51,20 @@ class IMAGE_PT_rotate_canvas(bpy.types.Panel):
         box.label(text="Hold R + drag: rotate (Shift snaps)")
         box.label(text="Ctrl+Left / Right / Up: legacy")
 
-        small = layout.column()
-        small.scale_y = 0.8
-        small.label(text=f"Active tool: {core.tool_idname(context) or '-'}")
-        small.label(text=f"Brush size sent: {core.size_info()}")
-        l1, l2 = core.size_probe(context)
-        small.label(text=l1)
-        small.label(text=l2)
-        small.label(text="Rotate Canvas v0.3.0")
-        small.label(text=f"Modal ops: {core.modal_ops_text(context) or 'n/a'}")
+        if p.debug:
+            small = layout.column()
+            small.scale_y = 0.8
+            small.label(text=f"Active tool: {core.tool_idname(context) or '-'}")
+            small.label(text=f"Brush size sent: {core.size_info()}")
+            l1, l2 = core.size_probe(context)
+            small.label(text=l1)
+            small.label(text=l2)
+            small.label(text=f"Modal ops: {core.modal_ops_text(context) or 'n/a'}")
+
+        row = layout.row()
+        row.scale_y = 0.8
+        row.label(text="Rotate Canvas v0.4.0")
+        row.prop(p, "debug", text="Debug info")
 
 
 class IMAGE_WT_rotate_canvas(WorkSpaceTool):

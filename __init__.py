@@ -37,6 +37,12 @@ class RotateCanvasProps(bpy.types.PropertyGroup):
         default=True,
         update=_redraw,
     )
+    debug: BoolProperty(
+        name="Debug info",
+        description="Show diagnostics in this panel and write a rotate_canvas_log text block for bug reports",
+        default=False,
+        update=_redraw,
+    )
 
 
 @persistent

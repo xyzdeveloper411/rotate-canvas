@@ -4,7 +4,7 @@ import math
 import traceback
 
 import bpy
-from bpy.props import FloatProperty
+from bpy.props import BoolProperty, FloatProperty
 
 from . import core, geometry
 
@@ -18,6 +18,13 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
     bl_idname = "image.rotate_canvas_toggle"
     bl_label = "Rotated Canvas"
 
+    ensure: BoolProperty(
+        name="Ensure Running",
+        description="Start the modal controller without toggling off if already active",
+        default=False,
+        options={'HIDDEN', 'SKIP_SAVE'},
+    )
+
     @classmethod
     def poll(cls, context):
         space = context.space_data
@@ -25,7 +32,10 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
 
     def invoke(self, context, event):
         p = core.props(context)
-        if p.enabled:
+        if self.ensure:
+            if p.enabled and core.is_modal_running():
+                return {'FINISHED'}
+        elif p.enabled:
             p.enabled = False
             core.clear_error()
             core.bump_session()          # makes the running modal quit
@@ -34,10 +44,15 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
         p.enabled = True
         core.clear_error()
         self._session = core.bump_session()
+        core.set_modal_running(self._session)
         self._reset_interaction()
         self._r_held = False
         context.window_manager.modal_handler_add(self)
         return {'RUNNING_MODAL'}
+
+    def cancel(self, context):
+        self._reset_interaction()
+        core.clear_modal_session(getattr(self, "_session", None))
 
     # -- state helpers
     def _reset_interaction(self):
@@ -47,19 +62,32 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
         self._painting = False
         self._rotating = False
         self._last = None
+        self._last_pressure = None
+        self._last_tilt = None
         self._mode = 'NORMAL'
 
     def _paint_to(self, context, area, region, px, py, event):
-        pressure = event.pressure if event.pressure > 0.0 else 1.0
+        raw_pressure = float(getattr(event, "pressure", 0.0))
+        is_tablet = bool(getattr(event, "is_tablet", False))
+        if is_tablet:
+            pressure = max(0.0, min(1.0, raw_pressure))
+        else:
+            pressure = max(0.0, min(1.0, raw_pressure)) if raw_pressure > 0.0 else 1.0
+        tilt = tuple(float(v) for v in getattr(event, "tilt", (0.0, 0.0)))
         if self._last is None:
             pts = [(px, py)]
+            p0 = pressure
+            t0 = tilt
         else:
             pts = geometry.interpolate(self._last, (px, py), core.STEP_PX)
             if pts is None:
                 return
-        tilt = getattr(event, "tilt", (0.0, 0.0))
-        core.paint_chunk(context, area, region, pts, pressure, self._mode, tilt)
+            p0 = self._last_pressure if self._last_pressure is not None else pressure
+            t0 = self._last_tilt if self._last_tilt is not None else tilt
+        core.paint_chunk(context, area, region, pts, (p0, pressure), self._mode, (t0, tilt))
         self._last = (px, py)
+        self._last_pressure = pressure
+        self._last_tilt = tilt
 
     # -- event handling
     def modal(self, context, event):
@@ -82,6 +110,8 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
     def _modal(self, context, event):
         p = core.props(context)
         if not p.enabled or self._session != core.current_session():
+            self._reset_interaction()
+            core.clear_modal_session(self._session)
             return {'CANCELLED', 'PASS_THROUGH'}
 
         window = context.window
@@ -106,12 +136,15 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
                      f"r_held={self._r_held} painting={self._painting} rotating={self._rotating} "
                      f"region=({region.x},{region.y},{region.width},{region.height})")
 
-        # --- dragging to rotate (hold R, drag with left mouse) ---
+        # --- dragging to rotate (hold R or use Rotate Canvas tool, drag with left mouse) ---
         if self._rotating:
+            if event.type == 'R' and event.value == 'RELEASE':
+                self._r_held = False
+                return {'RUNNING_MODAL'}
             if event.type in MOVE_EVENTS:
                 cx, cy, _, _ = core.image_center(region)
                 new = self._angle0 + (math.atan2(py - cy, px - cx) - self._mouse_angle0)
-                if event.shift:
+                if event.shift or event.ctrl:
                     new = geometry.snap(new, SNAP_DEG)
                 p.angle = geometry.wrap(new)
                 return {'RUNNING_MODAL'}
@@ -158,7 +191,7 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
 
         # --- left mouse press over the canvas ---
         if event.type == 'LEFTMOUSE' and event.value == 'PRESS' and inside:
-            if self._r_held and can_rotate:
+            if (self._r_held or (space.ui_mode == 'PAINT' and core.is_rotate_tool(context))) and can_rotate:
                 cx, cy, _, _ = core.image_center(region)
                 self._rotating = True
                 self._area = area
@@ -188,7 +221,21 @@ class IMAGE_OT_rotate_canvas_toggle(bpy.types.Operator):
                 return {'RUNNING_MODAL'}
             return {'PASS_THROUGH'}
 
-        # --- Ctrl+Left/Right/Up: step or reset the rotation ---
+        # --- Krita-style hotkeys: 4 = rotate left, 6 = rotate right, 5 = reset ---
+        if (inside and can_rotate and event.value == 'PRESS'
+                and not (event.ctrl or event.alt or event.shift or event.oskey)):
+            step = math.radians(ARROW_STEP_DEG)
+            if event.type in {'FOUR', 'NUMPAD_4'}:
+                p.angle = geometry.wrap(p.angle - step)
+                return {'RUNNING_MODAL'}
+            if event.type in {'SIX', 'NUMPAD_6'}:
+                p.angle = geometry.wrap(p.angle + step)
+                return {'RUNNING_MODAL'}
+            if event.type in {'FIVE', 'NUMPAD_5'}:
+                p.angle = 0.0
+                return {'RUNNING_MODAL'}
+
+        # --- Ctrl+Left/Right/Up: step or reset the rotation (legacy shortcut kept) ---
         if (inside and can_rotate and event.ctrl and not event.alt
                 and event.value == 'PRESS'):
             step = math.radians(ARROW_STEP_DEG)
@@ -213,8 +260,16 @@ class IMAGE_OT_rotate_canvas_by(bpy.types.Operator):
 
     degrees: FloatProperty(name="Degrees", default=15.0)
 
+    @classmethod
+    def poll(cls, context):
+        space = context.space_data
+        return (space is not None and space.type == 'IMAGE_EDITOR'
+                and space.image is not None and space.ui_mode in core.VIEW_MODES)
+
     def execute(self, context):
         p = core.props(context)
+        if not core.is_modal_running():
+            core.ensure_controller(context)
         p.angle = geometry.wrap(p.angle + math.radians(self.degrees))
         return {'FINISHED'}
 
@@ -230,8 +285,70 @@ class IMAGE_OT_rotate_canvas_reset(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class IMAGE_OT_rotate_canvas_drag(bpy.types.Operator):
+    """Drag to rotate the Image Editor canvas view"""
+    bl_idname = "image.rotate_canvas_drag"
+    bl_label = "Rotate Canvas"
+    bl_options = {'BLOCKING'}
+
+    @classmethod
+    def poll(cls, context):
+        space = context.space_data
+        return (space is not None and space.type == 'IMAGE_EDITOR'
+                and space.image is not None and space.ui_mode in core.VIEW_MODES)
+
+    def invoke(self, context, event):
+        area = core.image_area_under_mouse(context.window, event.mouse_x, event.mouse_y) or context.area
+        region = core.window_region(area) if area is not None else context.region
+        if area is None or region is None:
+            return {'CANCELLED'}
+        p = core.props(context)
+        self._area = area
+        self._region = region
+        self._enabled0 = p.enabled
+        self._need_controller = not (p.enabled and core.is_modal_running())
+        self._angle0 = p.angle
+        p.enabled = True
+        cx, cy, _, _ = core.image_center(region)
+        px, py = event.mouse_x - region.x, event.mouse_y - region.y
+        self._mouse_angle0 = math.atan2(py - cy, px - cx)
+        context.window_manager.modal_handler_add(self)
+        return {'RUNNING_MODAL'}
+
+    def modal(self, context, event):
+        p = core.props(context)
+        region = self._region
+        if region is None or self._area is None:
+            p.angle = self._angle0
+            p.enabled = self._enabled0
+            return {'CANCELLED'}
+        if event.type in MOVE_EVENTS:
+            cx, cy, _, _ = core.image_center(region)
+            px, py = event.mouse_x - region.x, event.mouse_y - region.y
+            new = self._angle0 + (math.atan2(py - cy, px - cx) - self._mouse_angle0)
+            if event.shift or event.ctrl:
+                new = geometry.snap(new, SNAP_DEG)
+            p.angle = geometry.wrap(new)
+            self._area.tag_redraw()
+            return {'RUNNING_MODAL'}
+        if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+            if self._need_controller:
+                if abs(geometry.wrap(p.angle)) >= core.EPS:
+                    core.ensure_controller(context, area=self._area, region=self._region)
+                else:
+                    p.enabled = self._enabled0
+            return {'FINISHED'}
+        if event.type in {'ESC', 'RIGHTMOUSE'} and event.value == 'PRESS':
+            p.angle = self._angle0
+            p.enabled = self._enabled0
+            self._area.tag_redraw()
+            return {'CANCELLED'}
+        return {'RUNNING_MODAL'}
+
+
 classes = (
     IMAGE_OT_rotate_canvas_toggle,
     IMAGE_OT_rotate_canvas_by,
     IMAGE_OT_rotate_canvas_reset,
+    IMAGE_OT_rotate_canvas_drag,
 )

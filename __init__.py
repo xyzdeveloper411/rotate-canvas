@@ -31,12 +31,19 @@ class RotateCanvasProps(bpy.types.PropertyGroup):
         max=math.tau,
         update=_redraw,
     )
+    show_uv_overlay: BoolProperty(
+        name="Show UV Overlay",
+        description="Draw the active mesh UV wireframe rotated with the canvas",
+        default=True,
+        update=_redraw,
+    )
 
 
 @persistent
 def _on_load(_dummy):
     """The modal controller does not survive loading a file, so switch the state off."""
     try:
+        core.bump_session()
         for wm in bpy.data.window_managers:
             wm.rotate_canvas.enabled = False
             wm.rotate_canvas.angle = 0.0
@@ -53,6 +60,8 @@ def register():
     bpy.types.WindowManager.rotate_canvas = PointerProperty(type=RotateCanvasProps)
     core.install_draw_handler()
     bpy.types.IMAGE_MT_view.append(ui.view_menu_draw)
+    bpy.types.IMAGE_HT_header.append(ui.header_draw)
+    ui.register_tools()
     bpy.app.handlers.load_post.append(_on_load)
 
 
@@ -60,6 +69,8 @@ def unregister():
     core.bump_session()                 # any running modal controller quits
     if _on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load)
+    ui.unregister_tools()
+    bpy.types.IMAGE_HT_header.remove(ui.header_draw)
     bpy.types.IMAGE_MT_view.remove(ui.view_menu_draw)
     core.remove_draw_handler()
     del bpy.types.WindowManager.rotate_canvas
